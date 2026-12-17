@@ -34,7 +34,7 @@ Native macOS menu bar controller and high-frequency telemetry popover for Apple 
 │ 多模态模型  :8000             [网页] [清显存] │
 │ [✓] Qwen4-35B 无审查           39.0G  ✎  │
 │ [ ] Qwen4-35B 原版             Q6_K   ✎  │
-│     实时 368(近) · 均速 355.3 t/s · 命中 99% │
+│     实时 368(近) · 均速 355 t/s · 命中 99%   │
 ├──────────────────────────────────────────┤
 │ 漫剧影音  :8188              [网页] [清显存] │
 │ [ ] ComfyUI 工作台               已停用    │

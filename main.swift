@@ -1004,7 +1004,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     button.image = makeSymbolImage("circle.fill", color: dotColor)
 
                     if let avg = avgSpd, let live = liveSpd {
-                        button.toolTip = String(format: "%@ · 实时 %.1f t/s · 均速 %.1f t/s · %.1fG", t.activeModel.name, live, avg, t.memoryGB) + legendSuffix
+                        button.toolTip = String(format: "%@ · 实时 %.0f t/s · 均速 %.0f t/s · %.1fG", t.activeModel.name, live, avg, t.memoryGB) + legendSuffix
                     } else {
                         button.toolTip = String(format: "%@ 运行中 · %.1fG", t.activeModel.name, t.memoryGB) + legendSuffix
                     }
@@ -1015,7 +1015,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                         switch barSpeedMode {
                         case .live:
                             guard let spd = liveSpd, spd > 0 else { return nil }
-                            return t.isGenerating ? String(format: "%.1f t/s", spd) : String(format: "%.0f t/s", spd)
+                            return String(format: "%.0f t/s", spd)
                         case .average:
                             guard let avg = avgSpd, avg > 0 else { return nil }
                             return String(format: "均%.0f t/s", avg)
@@ -1120,7 +1120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                         lbl.stringValue = "待命"
                         lbl.textColor = .systemGreen
                     } else if t.isGenerating, let spd = t.liveTokPerSec ?? lastLiveTokPerSec ?? t.lastTokPerSec {
-                        lbl.stringValue = String(format: "%.1fG · %.1f t/s", t.memoryGB, spd)
+                        lbl.stringValue = String(format: "%.1fG · %.0f t/s", t.memoryGB, spd)
                         lbl.textColor = .systemCyan
                     } else {
                         lbl.stringValue = String(format: "%.1fG", t.memoryGB)
@@ -1140,18 +1140,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             let recentSpd = lastLiveTokPerSec ?? t.lastTokPerSec
             if t.isGenerating, let liveSpd = t.liveTokPerSec ?? lastLiveTokPerSec {
                 if t.avgDecodeTokPerSec > 0 {
-                    textTelemetryLabel.stringValue = String(format: "实时 %.1f · 均速 %.1f t/s · 命中 %.0f%%", liveSpd, t.avgDecodeTokPerSec, t.cacheHitRate * 100)
+                    textTelemetryLabel.stringValue = String(format: "实时 %.0f · 均速 %.0f t/s · 命中 %.0f%%", liveSpd, t.avgDecodeTokPerSec, t.cacheHitRate * 100)
                 } else {
-                    textTelemetryLabel.stringValue = String(format: "实时 %.1f t/s · 命中 %.0f%%", liveSpd, t.cacheHitRate * 100)
+                    textTelemetryLabel.stringValue = String(format: "实时 %.0f t/s · 命中 %.0f%%", liveSpd, t.cacheHitRate * 100)
                 }
                 textTelemetryLabel.textColor = .systemCyan
                 textTelemetryLabel.isHidden = false
                 textTelemetryLabel.superview?.isHidden = false
             } else if t.avgDecodeTokPerSec > 0 {
                 if let recent = recentSpd, recent > 0 {
-                    textTelemetryLabel.stringValue = String(format: "实时 %.0f(近) · 均速 %.1f t/s · 命中 %.0f%%", recent, t.avgDecodeTokPerSec, t.cacheHitRate * 100)
+                    textTelemetryLabel.stringValue = String(format: "实时 %.0f(近) · 均速 %.0f t/s · 命中 %.0f%%", recent, t.avgDecodeTokPerSec, t.cacheHitRate * 100)
                 } else {
-                    textTelemetryLabel.stringValue = String(format: "实时 -- · 均速 %.1f t/s · 命中 %.0f%%", t.avgDecodeTokPerSec, t.cacheHitRate * 100)
+                    textTelemetryLabel.stringValue = String(format: "实时 -- · 均速 %.0f t/s · 命中 %.0f%%", t.avgDecodeTokPerSec, t.cacheHitRate * 100)
                 }
                 textTelemetryLabel.textColor = .secondaryLabelColor
                 textTelemetryLabel.isHidden = false
