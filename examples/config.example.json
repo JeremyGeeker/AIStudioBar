@@ -1,0 +1,37 @@
+{
+  "scriptsDir": "~/.config/aistudiobar/scripts",
+  "logDir": "~/Library/Logs/AIStudioBar",
+  "splashPort": 8000,
+  "comfyPort": 8188,
+  "comfyScript": "~/.config/aistudiobar/scripts/start_comfyui_studio.sh",
+  "models": [
+    {
+      "id": "qwen4-uncensored",
+      "name": "Qwen4-35B 无审查",
+      "badge": "Q6_K",
+      "barPrefix": "无审",
+      "scriptPath": "~/.config/aistudiobar/scripts/start_qwen4_uncensored_splash.sh",
+      "matchKeywords": ["sc117", "abliterated", "uncensored"]
+    },
+    {
+      "id": "qwen4-standard",
+      "name": "Qwen4-35B 原版",
+      "badge": "Q6_K",
+      "barPrefix": "Qwen",
+      "scriptPath": "~/.config/aistudiobar/scripts/start_qwen4_splash.sh",
+      "matchKeywords": ["unsloth/qwen4-35b", "qwen4-35b-a3b-ud-q6"]
+    }
+  ],
+  "mediaModels": [
+    {
+      "name": "Qwen-Image-2.1 无审查",
+      "role": "生图·修图 ↗",
+      "symbolName": "photo"
+    },
+    {
+      "name": "LTX-2.5 无审查",
+      "role": "音画视频 ↗",
+      "symbolName": "film"
+    }
+  ]
+}
