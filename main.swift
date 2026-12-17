@@ -24,38 +24,32 @@ private struct ConfiguredTextModel: Codable {
 
 struct LocalTextModel: Equatable {
     let id: String
-    let name: String
+    var name: String
     let badge: String
-    let barPrefix: String
+    var barPrefix: String
     let scriptPath: String
     let matchKeywords: [String]
 }
 
 struct LocalMediaModel: Codable, Equatable {
-    let name: String
-    let role: String
+    var name: String
+    var role: String
     let symbolName: String
 }
 
-enum TopBarDisplayMode: String, CaseIterable {
+enum BarSpeedMode: String, CaseIterable {
     case live
     case average
-    case speedOnly
 
     var segmentIndex: Int {
         switch self {
         case .live: return 0
         case .average: return 1
-        case .speedOnly: return 2
         }
     }
 
     init(segmentIndex: Int) {
-        switch segmentIndex {
-        case 1: self = .average
-        case 2: self = .speedOnly
-        default: self = .live
-        }
+        self = (segmentIndex == 1) ? .average : .live
     }
 }
 
@@ -66,7 +60,7 @@ private struct DecodeSample {
 }
 
 struct SplashTelemetry: Equatable {
-    let activeModel: LocalTextModel
+    var activeModel: LocalTextModel
     let memoryGB: Double
     let isGenerating: Bool
     let decodeOutputTokens: Double
@@ -155,7 +149,13 @@ final class HoverRowButton: NSButton {
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let selectedModelDefaultsKey = "selectedModelID"
-    private let topBarModeDefaultsKey = "topBarDisplayMode"
+    private let barSpeedModeDefaultsKey = "barSpeedMode"
+    private let showBarNameDefaultsKey = "showBarName"
+    private let showBarSpeedDefaultsKey = "showBarSpeed"
+    private let showBarMemoryDefaultsKey = "showBarMemory"
+    private let customTextNamesDefaultsKey = "customTextModelNames"
+    private let customTextPrefixesDefaultsKey = "customTextModelPrefixes"
+    private let customMediaDefaultsKey = "customMediaModels"
 
     private let homeDir = NSHomeDirectory()
     private var bundleID: String {
@@ -205,7 +205,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var splashState: EngineState = .stopped
     private var comfyState: ComfyState = .stopped
     private var selectedModelID: String = ""
-    private var topBarDisplayMode: TopBarDisplayMode = .live
+    private var barSpeedMode: BarSpeedMode = .live
+    private var showBarName: Bool = true
+    private var showBarSpeed: Bool = true
+    private var showBarMemory: Bool = true
 
     private var managedSplashProcess: Process?
     private var managedComfyProcess: Process?
@@ -242,13 +245,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var comfyFreeButton: NSButton!
     private var comfyCheckbox: NSButton!
     private var comfyStatusLabel: NSTextField!
+    private var mediaNameLabels: [NSTextField] = []
+    private var mediaRoleLabels: [NSTextField] = []
 
-    // Quick mode pills & display mode
+    // Quick mode pills & display toggles
     private var parallelPill: NSButton!
     private var qwenOnlyPill: NSButton!
     private var comfyOnlyPill: NSButton!
     private var stopAllPill: NSButton!
-    private var topBarModeControl: NSSegmentedControl!
+    private var showBarNameCheckbox: NSButton!
+    private var showBarSpeedCheckbox: NSButton!
+    private var showBarMemoryCheckbox: NSButton!
+    private var speedModeControl: NSSegmentedControl!
 
     // Footer
     private var autoStartCheckbox: NSButton!
@@ -270,11 +278,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         } else if let first = textModels.first {
             selectedModelID = first.id
         }
-        if let savedMode = UserDefaults.standard.string(forKey: topBarModeDefaultsKey),
-           let mode = TopBarDisplayMode(rawValue: savedMode) {
-            topBarDisplayMode = mode
+
+        let defaults = UserDefaults.standard
+        if let savedSpeedMode = defaults.string(forKey: barSpeedModeDefaultsKey),
+           let mode = BarSpeedMode(rawValue: savedSpeedMode) {
+            barSpeedMode = mode
+        }
+        if defaults.object(forKey: showBarNameDefaultsKey) != nil {
+            showBarName = defaults.bool(forKey: showBarNameDefaultsKey)
+        }
+        if defaults.object(forKey: showBarSpeedDefaultsKey) != nil {
+            showBarSpeed = defaults.bool(forKey: showBarSpeedDefaultsKey)
+        }
+        if defaults.object(forKey: showBarMemoryDefaultsKey) != nil {
+            showBarMemory = defaults.bool(forKey: showBarMemoryDefaultsKey)
         }
 
+        setupHiddenEditMenu()
         setupStatusItem()
         setupPopover()
         updateUI()
@@ -358,10 +378,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             textModels = configuredModels + discovered
         }
 
-        mediaModels = configuredMedia ?? [
-            LocalMediaModel(name: "Qwen-Image-2.1 无审查", role: "生图·修图 ↗", symbolName: "photo"),
-            LocalMediaModel(name: "LTX-2.5 无审查", role: "音画视频 ↗", symbolName: "film")
-        ]
+        // Apply saved name overrides (for auto-discovered or fallback models)
+        let savedNames = UserDefaults.standard.dictionary(forKey: customTextNamesDefaultsKey) as? [String: String] ?? [:]
+        let savedPrefixes = UserDefaults.standard.dictionary(forKey: customTextPrefixesDefaultsKey) as? [String: String] ?? [:]
+        for i in textModels.indices {
+            let id = textModels[i].id
+            if let customName = savedNames[id], !customName.isEmpty {
+                textModels[i].name = customName
+            }
+            if let customPrefix = savedPrefixes[id], !customPrefix.isEmpty {
+                textModels[i].barPrefix = customPrefix
+            }
+        }
+
+        if let confMedia = configuredMedia {
+            mediaModels = confMedia
+        } else if let data = UserDefaults.standard.data(forKey: customMediaDefaultsKey),
+                  let savedMedia = try? JSONDecoder().decode([LocalMediaModel].self, from: data),
+                  !savedMedia.isEmpty {
+            mediaModels = savedMedia
+        } else {
+            mediaModels = [
+                LocalMediaModel(name: "Qwen-Image-2.1 无审查", role: "生图·修图 ↗", symbolName: "photo"),
+                LocalMediaModel(name: "LTX-2.5 无审查", role: "音画视频 ↗", symbolName: "film")
+            ]
+        }
     }
 
     private func discoverLocalTextModels(in directory: String) -> [LocalTextModel] {
@@ -442,7 +483,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         )
     }
 
-    // MARK: - Status Item & Popover Setup
+    // MARK: - Edit Menu & Status Item Setup
+
+    private func setupHiddenEditMenu() {
+        let mainMenu = NSMenu()
+        let editItem = NSMenuItem()
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = editMenu
+        mainMenu.addItem(editItem)
+        NSApp.mainMenu = mainMenu
+    }
 
     private func setupStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -506,6 +561,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let titleLabel = makeLabel("AI 工作室", size: 13, weight: .semibold, color: .labelColor)
         headerDotView = NSImageView()
         headerDotView.translatesAutoresizingMaskIntoConstraints = false
+        headerDotView.toolTip = "指示灯：绿=待机 · 蓝=生成/渲染中 · 橙=启动中 · 灰=已停用"
         NSLayoutConstraint.activate([
             headerDotView.widthAnchor.constraint(equalToConstant: 9),
             headerDotView.heightAnchor.constraint(equalToConstant: 9)
@@ -572,9 +628,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 metricLabel.alignment = .right
                 metricLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
+                let renameBtn = makeEditIconButton(tag: idx, action: #selector(onRenameTextModel(_:)))
+
                 row.addArrangedSubview(checkbox)
                 row.addArrangedSubview(makeSpacer())
                 row.addArrangedSubview(metricLabel)
+                row.addArrangedSubview(renameBtn)
 
                 addFullWidth(row, to: textRowsStack)
                 textModelCheckboxes[model.id] = checkbox
@@ -623,13 +682,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         comfyRow.addArrangedSubview(comfyStatusLabel)
         addFullWidth(comfyRow, to: comfyStack)
 
-        for media in mediaModels {
+        mediaNameLabels.removeAll()
+        mediaRoleLabels.removeAll()
+        for (idx, media) in mediaModels.enumerated() {
+            let row = makeHorizontalRow()
+            row.spacing = 2
+            row.heightAnchor.constraint(equalToConstant: 22).isActive = true
+
             let btn = HoverRowButton()
             btn.translatesAutoresizingMaskIntoConstraints = false
             btn.target = self
             btn.action = #selector(onMediaModelRowClicked(_:))
             btn.toolTip = "点击打开 ComfyUI（未运行将自动启动）"
             btn.heightAnchor.constraint(equalToConstant: 22).isActive = true
+            btn.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
             let iconView = NSImageView()
             if let img = NSImage(systemSymbolName: media.symbolName, accessibilityDescription: media.name) {
@@ -641,6 +707,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
             let nameLabel = makeLabel(media.name, size: 11.5, weight: .regular, color: .labelColor)
             let roleLabel = makeLabel(media.role, size: 10.5, weight: .regular, color: .secondaryLabelColor)
+            mediaNameLabels.append(nameLabel)
+            mediaRoleLabels.append(roleLabel)
 
             let inner = NSStackView(views: [iconView, nameLabel, makeSpacer(), roleLabel])
             inner.orientation = .horizontal
@@ -655,13 +723,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 inner.trailingAnchor.constraint(equalTo: btn.trailingAnchor, constant: -2)
             ])
 
-            addFullWidth(btn, to: comfyStack)
+            let renameBtn = makeEditIconButton(tag: idx, action: #selector(onRenameMediaModel(_:)))
+
+            row.addArrangedSubview(btn)
+            row.addArrangedSubview(renameBtn)
+            addFullWidth(row, to: comfyStack)
         }
         addFullWidth(comfyStack, to: stack)
 
         addFullWidth(makeSeparator(), to: stack)
 
-        // 4. Quick Mode Pill Row & Display Mode Switch
+        // 4. Quick Mode Pill Row & Independent Top Bar Controls
         let pillRow = NSStackView()
         pillRow.orientation = .horizontal
         pillRow.distribution = .fillEqually
@@ -679,22 +751,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         addFullWidth(pillRow, to: stack)
 
-        let displayModeRow = makeHorizontalRow()
-        displayModeRow.heightAnchor.constraint(equalToConstant: 22).isActive = true
+        let displayItemsRow = makeHorizontalRow()
+        displayItemsRow.heightAnchor.constraint(equalToConstant: 22).isActive = true
         let displayLabel = makeLabel("顶栏显示", size: 11, weight: .regular, color: .secondaryLabelColor)
-        topBarModeControl = NSSegmentedControl(
-            labels: ["实时", "均速", "仅速度"],
+
+        showBarNameCheckbox = makeMiniCheckbox("名称", action: #selector(onBarDisplayOptionChanged(_:)))
+        showBarSpeedCheckbox = makeMiniCheckbox("速度", action: #selector(onBarDisplayOptionChanged(_:)))
+        showBarMemoryCheckbox = makeMiniCheckbox("显存", action: #selector(onBarDisplayOptionChanged(_:)))
+        let toggleStack = NSStackView(views: [showBarNameCheckbox, showBarSpeedCheckbox, showBarMemoryCheckbox])
+        toggleStack.orientation = .horizontal
+        toggleStack.spacing = 8
+
+        displayItemsRow.addArrangedSubview(displayLabel)
+        displayItemsRow.addArrangedSubview(makeSpacer())
+        displayItemsRow.addArrangedSubview(toggleStack)
+        addFullWidth(displayItemsRow, to: stack)
+
+        let speedModeRow = makeHorizontalRow()
+        speedModeRow.heightAnchor.constraint(equalToConstant: 22).isActive = true
+        let speedModeLabel = makeLabel("速度模式", size: 11, weight: .regular, color: .secondaryLabelColor)
+        speedModeControl = NSSegmentedControl(
+            labels: ["实时", "均速"],
             trackingMode: .selectOne,
             target: self,
-            action: #selector(onTopBarModeChanged(_:))
+            action: #selector(onBarSpeedModeChanged(_:))
         )
-        topBarModeControl.controlSize = .small
-        topBarModeControl.font = NSFont.systemFont(ofSize: 11, weight: .medium)
-        topBarModeControl.selectedSegment = topBarDisplayMode.segmentIndex
-        displayModeRow.addArrangedSubview(displayLabel)
-        displayModeRow.addArrangedSubview(makeSpacer())
-        displayModeRow.addArrangedSubview(topBarModeControl)
-        addFullWidth(displayModeRow, to: stack)
+        speedModeControl.controlSize = .small
+        speedModeControl.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        speedModeControl.selectedSegment = barSpeedMode.segmentIndex
+        speedModeRow.addArrangedSubview(speedModeLabel)
+        speedModeRow.addArrangedSubview(makeSpacer())
+        speedModeRow.addArrangedSubview(speedModeControl)
+        addFullWidth(speedModeRow, to: stack)
 
         addFullWidth(makeSeparator(), to: stack)
 
@@ -761,6 +849,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         btn.isBordered = false
         btn.font = NSFont.systemFont(ofSize: 11.5, weight: .regular)
         btn.contentTintColor = .secondaryLabelColor
+        return btn
+    }
+
+    private func makeMiniCheckbox(_ title: String, action: Selector) -> NSButton {
+        let cb = NSButton(checkboxWithTitle: title, target: self, action: action)
+        cb.controlSize = .small
+        cb.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+        return cb
+    }
+
+    private func makeEditIconButton(tag: Int, action: Selector) -> NSButton {
+        let btn = HoverRowButton()
+        btn.tag = tag
+        btn.target = self
+        btn.action = action
+        btn.toolTip = "自定义名称"
+        btn.translatesAutoresizingMaskIntoConstraints = false
+        if let img = NSImage(systemSymbolName: "pencil", accessibilityDescription: "自定义名称") {
+            let cfg = NSImage.SymbolConfiguration(pointSize: 10, weight: .medium)
+            btn.image = img.withSymbolConfiguration(cfg)
+        } else {
+            btn.title = "✎"
+        }
+        btn.contentTintColor = .tertiaryLabelColor
+        NSLayoutConstraint.activate([
+            btn.widthAnchor.constraint(equalToConstant: 18),
+            btn.heightAnchor.constraint(equalToConstant: 18)
+        ])
         return btn
     }
 
@@ -854,19 +970,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let hasComfyScript = FileManager.default.fileExists(atPath: comfyScriptPath)
 
         // 1. Top menu bar button
+        let legendSuffix = "\n指示灯：绿=待机 · 蓝=生成/渲染中 · 橙=启动中 · 灰=已停用"
         if let button = statusItem.button {
             if !splashActive && !comfyActive {
                 button.image = makeSymbolImage("circle", color: .secondaryLabelColor)
-                button.title = " AI"
-                button.toolTip = "所有本地模型已停用"
+                button.title = showBarName ? " AI" : ""
+                button.toolTip = "所有本地模型已停用" + legendSuffix
             } else if splashActive {
                 switch splashState {
                 case .stopped:
                     break
                 case .starting:
                     button.image = makeSymbolImage("circle.fill", color: .systemOrange)
-                    button.title = (topBarDisplayMode == .speedOnly) ? " …" : (comfyActive ? " 双开…" : " 启动中")
-                    button.toolTip = "\(currentModelName) 启动中"
+                    if showBarName {
+                        button.title = comfyActive ? " 双开…" : " \(selectedModel?.barPrefix ?? "AI")…"
+                    } else {
+                        button.title = " 启动中"
+                    }
+                    button.toolTip = "\(currentModelName) 启动中" + legendSuffix
                 case .running(let t):
                     let recentLive = t.liveTokPerSec ?? lastLiveTokPerSec ?? t.lastTokPerSec
                     let liveSpd = t.isGenerating
@@ -883,72 +1004,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     button.image = makeSymbolImage("circle.fill", color: dotColor)
 
                     if let avg = avgSpd, let live = liveSpd {
-                        button.toolTip = String(format: "%@ · 实时 %.1f t/s · 均速 %.1f t/s · %.1fG", t.activeModel.name, live, avg, t.memoryGB)
+                        button.toolTip = String(format: "%@ · 实时 %.1f t/s · 均速 %.1f t/s · %.1fG", t.activeModel.name, live, avg, t.memoryGB) + legendSuffix
                     } else {
-                        button.toolTip = String(format: "%@ 运行中 · %.1fG", t.activeModel.name, t.memoryGB)
+                        button.toolTip = String(format: "%@ 运行中 · %.1fG", t.activeModel.name, t.memoryGB) + legendSuffix
                     }
 
-                    switch topBarDisplayMode {
-                    case .speedOnly:
-                        if t.isGenerating {
-                            if let spd = liveSpd, spd > 0 {
-                                button.title = String(format: " %.1f t/s", spd)
-                            } else {
-                                button.title = " 生成中"
-                            }
-                        } else if t.memoryGB < 0.5 {
-                            button.title = " 待命"
-                        } else if let spd = liveSpd, spd > 0 {
-                            button.title = String(format: " %.0f t/s", spd)
-                        } else {
-                            button.title = String(format: " %.0fG", t.memoryGB)
+                    let namePart: String? = showBarName ? t.activeModel.barPrefix : nil
+                    let speedPart: String? = {
+                        guard showBarSpeed else { return nil }
+                        switch barSpeedMode {
+                        case .live:
+                            guard let spd = liveSpd, spd > 0 else { return nil }
+                            return t.isGenerating ? String(format: "%.1f t/s", spd) : String(format: "%.0f t/s", spd)
+                        case .average:
+                            guard let avg = avgSpd, avg > 0 else { return nil }
+                            return String(format: "均%.0f t/s", avg)
                         }
-
-                    case .live:
+                    }()
+                    let memPart: String? = {
+                        guard showBarMemory else { return nil }
                         if case .running(let ct) = comfyState, comfyActive {
-                            if let spd = liveSpd, spd > 0, t.memoryGB >= 0.5 {
-                                button.title = String(format: " %.0f t/s · %.0f+%.0fG", spd, t.memoryGB, ct.memoryGB)
-                            } else if t.memoryGB >= 0.5 {
-                                button.title = String(format: " %.0fG+%.0fG", t.memoryGB, ct.memoryGB)
-                            } else {
-                                button.title = " 双开"
-                            }
+                            return t.memoryGB >= 0.5
+                                ? String(format: "%.0f+%.0fG", t.memoryGB, ct.memoryGB)
+                                : String(format: "待命+%.0fG", ct.memoryGB)
                         } else if comfyActive {
-                            button.title = " 双开…"
-                        } else if t.memoryGB < 0.5 {
-                            button.title = " \(t.activeModel.barPrefix) 待命"
-                        } else if t.isGenerating {
-                            if let spd = liveSpd, spd > 0 {
-                                button.title = String(format: " %@ %.1f t/s", t.activeModel.barPrefix, spd)
-                            } else {
-                                button.title = String(format: " %@ %.0fG", t.activeModel.barPrefix, t.memoryGB)
-                            }
-                        } else if let spd = liveSpd, spd > 0 {
-                            button.title = String(format: " %@ %.0f t/s · %.0fG", t.activeModel.barPrefix, spd, t.memoryGB)
+                            return t.memoryGB >= 0.5
+                                ? String(format: "%.0fG+…", t.memoryGB)
+                                : "待命+…"
                         } else {
-                            button.title = String(format: " %@ %.0fG", t.activeModel.barPrefix, t.memoryGB)
+                            return t.memoryGB >= 0.5
+                                ? String(format: "%.0fG", t.memoryGB)
+                                : "待命"
                         }
+                    }()
 
-                    case .average:
-                        if case .running(let ct) = comfyState, comfyActive {
-                            if let avg = avgSpd, avg > 0, t.memoryGB >= 0.5 {
-                                button.title = String(format: " 均%.0f t/s · %.0f+%.0fG", avg, t.memoryGB, ct.memoryGB)
-                            } else if t.memoryGB >= 0.5 {
-                                button.title = String(format: " %.0fG+%.0fG", t.memoryGB, ct.memoryGB)
-                            } else {
-                                button.title = " 双开"
-                            }
-                        } else if comfyActive {
-                            button.title = " 双开…"
-                        } else if t.memoryGB < 0.5 {
-                            button.title = " \(t.activeModel.barPrefix) 待命"
-                        } else if let avg = avgSpd, avg > 0 {
-                            button.title = t.isGenerating
-                                ? String(format: " %@ 均%.0f t/s", t.activeModel.barPrefix, avg)
-                                : String(format: " %@ 均%.0f t/s · %.0fG", t.activeModel.barPrefix, avg, t.memoryGB)
-                        } else {
-                            button.title = String(format: " %@ %.0fG", t.activeModel.barPrefix, t.memoryGB)
-                        }
+                    let metrics = [speedPart, memPart].compactMap { $0 }.joined(separator: " · ")
+                    if let name = namePart, !metrics.isEmpty {
+                        button.title = " \(name) \(metrics)"
+                    } else if let name = namePart {
+                        button.title = " \(name)"
+                    } else if !metrics.isEmpty {
+                        button.title = " \(metrics)"
+                    } else {
+                        button.title = ""
                     }
                 }
             } else {
@@ -957,15 +1055,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     break
                 case .starting:
                     button.image = makeSymbolImage("circle.fill", color: .systemOrange)
-                    button.title = " 漫剧…"
-                    button.toolTip = "ComfyUI 启动中"
+                    button.title = showBarName ? " 漫剧…" : " 启动中"
+                    button.toolTip = "ComfyUI 启动中" + legendSuffix
                 case .running(let ct):
                     let jobs = ct.queueRunning + ct.queuePending
                     button.image = makeSymbolImage("circle.fill", color: jobs > 0 ? .systemCyan : .systemGreen)
-                    button.title = jobs > 0
-                        ? String(format: " 渲染 %.0fG", ct.memoryGB)
-                        : String(format: " 漫剧 %.0fG", ct.memoryGB)
-                    button.toolTip = String(format: "ComfyUI 运行中 · %.1fG", ct.memoryGB)
+                    let namePart: String? = showBarName ? (jobs > 0 ? "渲染" : "漫剧") : nil
+                    let memPart: String? = showBarMemory ? String(format: "%.0fG", ct.memoryGB) : nil
+                    let combined = [namePart, memPart].compactMap { $0 }.joined(separator: " ")
+                    button.title = combined.isEmpty ? "" : " \(combined)"
+                    button.toolTip = String(format: "ComfyUI 运行中 · %.1fG", ct.memoryGB) + legendSuffix
                 }
             }
         }
@@ -1110,7 +1209,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         stylePill(qwenOnlyPill, active: splashActive && !comfyActive)
         stylePill(comfyOnlyPill, active: !splashActive && comfyActive)
         stylePill(stopAllPill, active: false)
-        topBarModeControl?.selectedSegment = topBarDisplayMode.segmentIndex
+
+        showBarNameCheckbox?.state = showBarName ? .on : .off
+        showBarSpeedCheckbox?.state = showBarSpeed ? .on : .off
+        showBarMemoryCheckbox?.state = showBarMemory ? .on : .off
+        speedModeControl?.selectedSegment = barSpeedMode.segmentIndex
+        speedModeControl?.isEnabled = showBarSpeed
 
         if popover.isShown {
             resizePopoverToFit()
@@ -1128,11 +1232,170 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         scheduleComfyTimer(interval: comfyInterval)
     }
 
-    @objc private func onTopBarModeChanged(_ sender: NSSegmentedControl) {
-        let mode = TopBarDisplayMode(segmentIndex: sender.selectedSegment)
-        topBarDisplayMode = mode
-        UserDefaults.standard.set(mode.rawValue, forKey: topBarModeDefaultsKey)
+    @objc private func onBarDisplayOptionChanged(_ sender: NSButton) {
+        showBarName = (showBarNameCheckbox.state == .on)
+        showBarSpeed = (showBarSpeedCheckbox.state == .on)
+        showBarMemory = (showBarMemoryCheckbox.state == .on)
+        let defaults = UserDefaults.standard
+        defaults.set(showBarName, forKey: showBarNameDefaultsKey)
+        defaults.set(showBarSpeed, forKey: showBarSpeedDefaultsKey)
+        defaults.set(showBarMemory, forKey: showBarMemoryDefaultsKey)
         updateUI()
+    }
+
+    @objc private func onBarSpeedModeChanged(_ sender: NSSegmentedControl) {
+        let mode = BarSpeedMode(segmentIndex: sender.selectedSegment)
+        barSpeedMode = mode
+        UserDefaults.standard.set(mode.rawValue, forKey: barSpeedModeDefaultsKey)
+        updateUI()
+    }
+
+    @objc private func onRenameTextModel(_ sender: NSButton) {
+        let idx = sender.tag
+        guard idx >= 0, idx < textModels.count else { return }
+        let model = textModels[idx]
+
+        popover.performClose(nil)
+        NSApp.activate(ignoringOtherApps: true)
+
+        let alert = NSAlert()
+        alert.messageText = "自定义模型名称"
+        alert.informativeText = "修改该模型在面板与顶部状态栏中的显示名称："
+        alert.addButton(withTitle: "保存")
+        alert.addButton(withTitle: "取消")
+
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 280, height: 58))
+        let nameTitle = NSTextField(labelWithString: "面板名称：")
+        nameTitle.frame = NSRect(x: 0, y: 34, width: 70, height: 20)
+        nameTitle.font = NSFont.systemFont(ofSize: 12)
+        let nameField = NSTextField(frame: NSRect(x: 72, y: 32, width: 208, height: 24))
+        nameField.stringValue = model.name
+
+        let prefixTitle = NSTextField(labelWithString: "顶栏简称：")
+        prefixTitle.frame = NSRect(x: 0, y: 4, width: 70, height: 20)
+        prefixTitle.font = NSFont.systemFont(ofSize: 12)
+        let prefixField = NSTextField(frame: NSRect(x: 72, y: 2, width: 208, height: 24))
+        prefixField.stringValue = model.barPrefix
+        prefixField.placeholderString = "留空则自动截取面板名称"
+
+        container.addSubview(nameTitle)
+        container.addSubview(nameField)
+        container.addSubview(prefixTitle)
+        container.addSubview(prefixField)
+        alert.accessoryView = container
+        alert.window.initialFirstResponder = nameField
+
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let newName = nameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !newName.isEmpty else { return }
+        let rawPrefix = prefixField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let newPrefix = rawPrefix.isEmpty
+            ? (newName.count <= 8 ? newName : String(newName.prefix(6)))
+            : rawPrefix
+
+        textModels[idx].name = newName
+        textModels[idx].barPrefix = newPrefix
+        textModelCheckboxes[model.id]?.title = newName
+
+        if case .running(var t) = splashState, t.activeModel.id == model.id {
+            t.activeModel.name = newName
+            t.activeModel.barPrefix = newPrefix
+            splashState = .running(t)
+        }
+
+        persistTextModelRename(id: model.id, name: newName, barPrefix: newPrefix)
+        updateUI()
+    }
+
+    @objc private func onRenameMediaModel(_ sender: NSButton) {
+        let idx = sender.tag
+        guard idx >= 0, idx < mediaModels.count else { return }
+        let media = mediaModels[idx]
+
+        popover.performClose(nil)
+        NSApp.activate(ignoringOtherApps: true)
+
+        let alert = NSAlert()
+        alert.messageText = "自定义影音模型名称"
+        alert.informativeText = "修改该条漫剧影音模型在面板中的名称与说明："
+        alert.addButton(withTitle: "保存")
+        alert.addButton(withTitle: "取消")
+
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 280, height: 58))
+        let nameTitle = NSTextField(labelWithString: "模型名称：")
+        nameTitle.frame = NSRect(x: 0, y: 34, width: 70, height: 20)
+        nameTitle.font = NSFont.systemFont(ofSize: 12)
+        let nameField = NSTextField(frame: NSRect(x: 72, y: 32, width: 208, height: 24))
+        nameField.stringValue = media.name
+
+        let roleTitle = NSTextField(labelWithString: "右侧标签：")
+        roleTitle.frame = NSRect(x: 0, y: 4, width: 70, height: 20)
+        roleTitle.font = NSFont.systemFont(ofSize: 12)
+        let roleField = NSTextField(frame: NSRect(x: 72, y: 2, width: 208, height: 24))
+        roleField.stringValue = media.role
+
+        container.addSubview(nameTitle)
+        container.addSubview(nameField)
+        container.addSubview(roleTitle)
+        container.addSubview(roleField)
+        alert.accessoryView = container
+        alert.window.initialFirstResponder = nameField
+
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let newName = nameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !newName.isEmpty else { return }
+        let newRole = roleField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        mediaModels[idx].name = newName
+        mediaModels[idx].role = newRole
+        if idx < mediaNameLabels.count {
+            mediaNameLabels[idx].stringValue = newName
+        }
+        if idx < mediaRoleLabels.count {
+            mediaRoleLabels[idx].stringValue = newRole
+        }
+
+        persistMediaModelRename()
+        updateUI()
+    }
+
+    private func persistTextModelRename(id: String, name: String, barPrefix: String) {
+        var names = UserDefaults.standard.dictionary(forKey: customTextNamesDefaultsKey) as? [String: String] ?? [:]
+        var prefixes = UserDefaults.standard.dictionary(forKey: customTextPrefixesDefaultsKey) as? [String: String] ?? [:]
+        names[id] = name
+        prefixes[id] = barPrefix
+        UserDefaults.standard.set(names, forKey: customTextNamesDefaultsKey)
+        UserDefaults.standard.set(prefixes, forKey: customTextPrefixesDefaultsKey)
+
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: configFilePath)),
+              var cfg = try? JSONDecoder().decode(AppConfig.self, from: data),
+              var models = cfg.models,
+              let cfgIdx = models.firstIndex(where: { $0.id == id }) else {
+            return
+        }
+        models[cfgIdx].name = name
+        models[cfgIdx].barPrefix = barPrefix
+        cfg.models = models
+        writeAppConfig(cfg)
+    }
+
+    private func persistMediaModelRename() {
+        if let encoded = try? JSONEncoder().encode(mediaModels) {
+            UserDefaults.standard.set(encoded, forKey: customMediaDefaultsKey)
+        }
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: configFilePath)),
+              var cfg = try? JSONDecoder().decode(AppConfig.self, from: data) else {
+            return
+        }
+        cfg.mediaModels = mediaModels
+        writeAppConfig(cfg)
+    }
+
+    private func writeAppConfig(_ cfg: AppConfig) {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        guard let encoded = try? encoder.encode(cfg) else { return }
+        try? encoded.write(to: URL(fileURLWithPath: configFilePath), options: .atomic)
     }
 
     private func stylePill(_ button: NSButton, active: Bool) {
